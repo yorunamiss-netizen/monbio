@@ -67,6 +67,29 @@ def summarize(items: pd.DataFrame) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
+def article_notes(raw: pd.DataFrame, examples: int = 2) -> list[str]:
+    """Prompts read as answer A where "A" is followed by a lowercase English word (probably the article)."""
+    if "possible_article" not in raw:
+        return []
+    flagged_all = raw["possible_article"].astype(str).str.lower().eq("true")
+    notes = []
+    for key, g in raw.groupby(KEYS, sort=True):
+        flagged = g[flagged_all.loc[g.index]]
+        if flagged.empty:
+            continue
+        shown = "; ".join(
+            f"`{(r.preamble if isinstance(r.preamble, str) else '')}A{(r.after_letter if isinstance(r.after_letter, str) else '')}`"
+            for r in flagged.head(examples).itertuples()
+        )
+        notes.append(
+            f"Check: {key[0]} on {key[1]}/{key[2]}: {len(flagged)} of {len(g)} prompts were read as answer A where "
+            f"\"A\" may be the English article, for example {shown}."
+        )
+    if not notes:
+        notes.append("Check: no prompt was read as answer A where \"A\" looks like the English article.")
+    return notes
+
+
 def preamble_table(raw: pd.DataFrame, top: int = 3) -> list[str]:
     """Most common text the models wrote before the answer letter."""
     if "preamble" not in raw:
@@ -168,6 +191,7 @@ def main() -> None:
     variant, table, notes = decide(
         summary, args.mn_condition, args.min_mn_accuracy, args.variant_tolerance, args.min_letter_mass
     )
+    notes += article_notes(raw)
 
     errors = sorted(p.name for p in results_dir.glob("*.error.txt"))
     metas = [json.loads(p.read_text(encoding="utf-8")) for p in sorted(results_dir.glob("*.meta.json"))]

@@ -26,6 +26,16 @@ from dataclasses import asdict
 from .prompts import LETTERS, Prompt
 
 PREAMBLE_CHARS = 80
+AFTER_CHARS = 24
+
+# "A" followed by a space and a lowercase English word is probably the article ("A mitochondrion
+# produces ATP, so the answer is C"), not answer A. The scorer cannot tell the two apart, so such
+# prompts are flagged and counted in the pilot report instead of being changed.
+_ARTICLE_AFTER = re.compile(r"^ [a-z]{2,}")
+
+
+def possible_article(greedy_letter: str, after_letter: str) -> bool:
+    return greedy_letter == "A" and bool(_ARTICLE_AFTER.match(after_letter or ""))
 
 # Some tokenizers merge an opening bracket, quote or asterisk with the letter after it. Qwen3, Qwen3.5
 # and GLM-4 encode "(C)" as ["(C", ")"] and "[C]" as ["[C", "]"]; Ministral 3 merges "(C" too. A model
@@ -117,7 +127,7 @@ def is_standalone_letter(tokenizer, tokens: list[int], t: int) -> bool:
 
 
 class Scorer:
-    def __init__(self, model, tokenizer, batch_size: int = 8, max_new_tokens: int = 16):
+    def __init__(self, model, tokenizer, batch_size: int = 8, max_new_tokens: int = 32):
         self.model = model
         self.tokenizer = tokenizer
         self.batch_size = batch_size
@@ -127,6 +137,7 @@ class Scorer:
             tokenizer.pad_token = tokenizer.eos_token
         self.letter_ids = letter_token_ids(tokenizer)
         self.letter_set = {t for ids in self.letter_ids.values() for t in ids}
+        self.letter_of = {t: letter for letter, ids in self.letter_ids.items() for t in ids}
         self.stop_set = self._stop_tokens()
         self.mode = None
 
@@ -195,9 +206,19 @@ class Scorer:
                     tokens, self.letter_set, self.stop_set,
                     standalone=lambda t, tokens=tokens: is_standalone_letter(self.tokenizer, tokens, t),
                 )
+                greedy_letter, after_letter = "", ""
                 if step >= 0:
                     decision = self._letter_lp(torch.log_softmax(logits_row[step], dim=-1), letter_index)
                     preamble = self.tokenizer.decode(tokens[:step], skip_special_tokens=True)
+                    greedy_letter = self.letter_of[tokens[step]]
+                    # Decode with and without the rest and take the difference, so a leading space is kept
+                    # (decoding the slice alone drops it for some tokenizers).
+                    upto = self.tokenizer.decode(tokens[: step + 1], skip_special_tokens=True)
+                    full = self.tokenizer.decode(tokens, skip_special_tokens=True)
+                    rest = full[len(upto):] if full.startswith(upto) else self.tokenizer.decode(
+                        tokens[step + 1 :], skip_special_tokens=True
+                    )
+                    after_letter = rest.replace("\n", "\\n")[:AFTER_CHARS]
                 else:
                     decision = first
                     preamble = self.tokenizer.decode(tokens, skip_special_tokens=True)
@@ -211,6 +232,9 @@ class Scorer:
                     "answer_step": step,
                     "no_letter": step < 0,
                     "preamble": preamble.replace("\n", "\\n")[:PREAMBLE_CHARS],
+                    "greedy_letter": greedy_letter,
+                    "after_letter": after_letter,
+                    "possible_article": possible_article(greedy_letter, after_letter),
                     "n_tokens": lengths[i],
                     "nonfinite": not ok,
                 }
@@ -232,7 +256,8 @@ class Scorer:
                 row[f"lp_{letter}"] = value
             for letter, value in zip(LETTERS, s["first_lp"]):
                 row[f"first_lp_{letter}"] = value
-            for key in ("letter_mass", "first_letter_mass", "answer_step", "no_letter", "preamble", "n_tokens", "nonfinite"):
+            for key in ("letter_mass", "first_letter_mass", "answer_step", "no_letter", "preamble", "greedy_letter",
+                        "after_letter", "possible_article", "n_tokens", "nonfinite"):
                 row[key] = s[key]
             rows.append(row)
         return rows

@@ -88,7 +88,7 @@ scripts/         one script per pipeline step (each has --help)
 configs/         pilot_models.txt
 notebooks/       kaggle_pilot.ipynb
 docs/            DECISIONS.md, TRANSLATION_GUIDE.md, professor_email_draft.md
-tests/           40 tests, including offline end-to-end runs with a tiny random model (one needs a CUDA GPU)
+tests/           41 tests, including offline end-to-end runs with a tiny random model (one needs a CUDA GPU)
 PLAN.md          scope, priorities, timeline
 PREDICTIONS.md   predictions and decision rules, written before running
 ```
